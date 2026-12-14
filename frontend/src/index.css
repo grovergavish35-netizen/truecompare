@@ -1,0 +1,28 @@
+:root {
+  font-family: Inter, Arial, sans-serif;
+  color: #E8ECF8;
+  background: #0B1020;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+::selection {
+  background: #5CF2C4;
+  color: #0B1020;
+}
