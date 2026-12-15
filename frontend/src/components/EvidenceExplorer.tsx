@@ -1,22 +1,61 @@
 
-import { useState } from 'react'
-import type { Phone } from '../schemas/phone.schema'
-import { claims, sources } from '../data/evidenceLoader'
+import { useMemo, useState } from 'react'
 
-type EvidenceExplorerProps = {
+import type { Phone } from '../schemas/phone.schema'
+
+import type {
+  VerificationTier,
+} from '../schemas/evidence.schema'
+
+import {
+  claims,
+  sources,
+} from '../data/evidenceLoader'
+
+import {
+  verifyPhoneEvidence,
+  type EvidenceResult,
+} from '../engine/evidence'
+
+import AnimatedButton from './AnimatedButton'
+import AnimatedPanel from './AnimatedPanel'
+
+interface EvidenceExplorerProps {
   firstPhone: Phone
   secondPhone: Phone
+  evidence?: readonly EvidenceResult[]
 }
 
-type SourceFilter =
-  | 'ALL'
-  | 'BRAND'
-  | 'LAB_TEST'
-  | 'REVIEWER'
+const tierConfig = {
+  VERIFIED: {
+    label: 'Verified',
+    style: 'bg-jade text-petrol',
+    description:
+      'At least two eligible independent source groups agree.',
+  },
+  SINGLE_SOURCE: {
+    label: 'Single source',
+    style: 'bg-amber-50 text-amber-800',
+    description:
+      'Only one independent source group supports the value.',
+  },
+  CONFLICTING: {
+    label: 'Conflicting',
+    style: 'bg-red-50 text-red-700',
+    description:
+      'Eligible claims report different values.',
+  },
+  UNVERIFIED: {
+    label: 'Unverified',
+    style: 'bg-glacier text-carbon',
+    description:
+      'No eligible evidence available.',
+  },
+}
 
 const sourceLabels = {
   BRAND: 'Brand specification',
-  LAB_TEST: 'Lab test',
+  LAB_TEST: 'Independent lab test',
   REVIEWER: 'Technology reviewer',
 }
 
@@ -26,42 +65,55 @@ const disclosureLabels = {
   NOT_APPLICABLE: 'Not applicable',
 }
 
-const specificationLabels: Record<string, string> = {
+const specLabels: Record<string, string> = {
   'display.type': 'Display type',
-  'display.sizeInches': 'Screen size',
+  'display.sizeInches': 'Display size',
   'display.resolution': 'Display resolution',
   'display.refreshRateHz': 'Refresh rate',
   'display.peakBrightnessNits': 'Peak brightness',
 
   'performance.processor': 'Processor',
-  'performance.ramGB': 'RAM',
-  'performance.storageGB': 'Storage',
+  'performance.ramGB': 'RAM capacity',
+  'performance.storageGB': 'Storage capacity',
   'performance.storageType': 'Storage type',
+  'performance.gamingBenchmarkScore':
+    'Gaming benchmark',
 
   'camera.mainMP': 'Main camera',
   'camera.ultrawideMP': 'Ultrawide camera',
   'camera.frontMP': 'Front camera',
   'camera.ois': 'Optical stabilization',
   'camera.videoRecording': 'Video recording',
+  'camera.standardizedTestScore':
+    'Standardized camera test',
 
   'battery.capacityMah': 'Battery capacity',
   'battery.chargingWatts': 'Charging power',
   'battery.wirelessCharging': 'Wireless charging',
+  'battery.testedEnduranceHours':
+    'Tested battery endurance',
 
   'buildAndSoftware.weightGrams': 'Weight',
   'buildAndSoftware.ipRating': 'IP rating',
-  'buildAndSoftware.operatingSystem': 'Operating system',
-  'buildAndSoftware.osUpdateYears': 'OS updates',
-  'buildAndSoftware.securityUpdateYears': 'Security updates',
+  'buildAndSoftware.operatingSystem':
+    'Operating system',
+  'buildAndSoftware.osUpdateYears':
+    'OS update support',
+  'buildAndSoftware.securityUpdateYears':
+    'Security update support',
 
   'connectivity.fiveG': '5G support',
   'connectivity.wifi': 'Wi-Fi',
   'connectivity.bluetooth': 'Bluetooth',
   'connectivity.nfc': 'NFC',
   'connectivity.usb': 'USB',
+  'connectivity.standardizedTestScore':
+    'Connectivity test',
+
+  price: 'Comparable purchase price',
 }
 
-const specificationUnits: Record<string, string> = {
+const specUnits: Record<string, string> = {
   'display.sizeInches': 'inches',
   'display.refreshRateHz': 'Hz',
   'display.peakBrightnessNits': 'nits',
@@ -72,28 +124,46 @@ const specificationUnits: Record<string, string> = {
   'camera.frontMP': 'MP',
   'battery.capacityMah': 'mAh',
   'battery.chargingWatts': 'W',
+  'battery.testedEnduranceHours': 'hours',
   'buildAndSoftware.weightGrams': 'g',
   'buildAndSoftware.osUpdateYears': 'years',
   'buildAndSoftware.securityUpdateYears': 'years',
 }
 
-function formatClaimValue(
+function getSpecLabel(specPath: string): string {
+  return specLabels[specPath] ?? specPath
+}
+
+function formatValue(
   value: string | number | boolean,
   specPath: string,
-) {
+): string {
   if (typeof value === 'boolean') {
     return value ? 'Supported' : 'Not supported'
   }
 
-  const unit = specificationUnits[specPath]
+  if (
+    specPath === 'price' &&
+    typeof value === 'number'
+  ) {
+    return new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: 'INR',
+      maximumFractionDigits: 0,
+    }).format(value)
+  }
 
-  return unit ? `${value} ${unit}` : String(value)
+  const unit = specUnits[specPath]
+
+  return unit
+    ? `${value} ${unit}`
+    : String(value)
 }
 
-function formatDate(value: string | null) {
-  if (!value) {
-    return 'Not available'
-  }
+function formatDate(
+  value: string | null,
+): string {
+  if (!value) return 'Not available'
 
   const date = new Date(value)
 
@@ -101,13 +171,16 @@ function formatDate(value: string | null) {
     return value
   }
 
-  return new Intl.DateTimeFormat('en-IN', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date)
+  return date.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
 }
 
-function getSafeSourceUrl(value: string | null) {
+function getSafeUrl(
+  value: string | null,
+): string | null {
   if (!value) return null
 
   try {
@@ -122,329 +195,366 @@ function getSafeSourceUrl(value: string | null) {
   }
 }
 
-function EvidenceExplorer({
+function TierBadge({
+  tier,
+  isSimulated,
+}: {
+  tier: VerificationTier
+  isSimulated: boolean
+}) {
+  const config = tierConfig[tier]
+
+  return (
+    <span
+      className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-semibold ${config.style}`}
+    >
+      {isSimulated ? 'Simulated: ' : ''}
+      {config.label}
+    </span>
+  )
+}
+
+export default function EvidenceExplorer({
   firstPhone,
   secondPhone,
+  evidence,
 }: EvidenceExplorerProps) {
   const [search, setSearch] = useState('')
-  const [phoneFilter, setPhoneFilter] = useState('ALL')
-
+  const [phoneFilter, setPhoneFilter] =
+    useState('all')
   const [sourceFilter, setSourceFilter] =
-    useState<SourceFilter>('ALL')
-
+    useState('all')
+  const [tierFilter, setTierFilter] =
+    useState('all')
   const [expandedClaim, setExpandedClaim] =
     useState<string | null>(null)
 
-  const selectedPhones = [firstPhone, secondPhone]
+  const isSample =
+    firstPhone.isSample &&
+    secondPhone.isSample
 
-  const selectedClaims = claims.filter(
-    (claim) =>
-      claim.phoneId === firstPhone.id ||
-      claim.phoneId === secondPhone.id,
+  const isMixed =
+    firstPhone.isSample !== secondPhone.isSample
+
+  const mode = isSample ? 'SAMPLE' : 'REAL'
+
+  const selectedPhones = useMemo(
+    () => [firstPhone, secondPhone],
+    [firstPhone, secondPhone],
   )
 
-  const selectedSources = sources.filter((source) =>
-    selectedClaims.some(
-      (claim) => claim.sourceId === source.id,
-    ),
-  )
+  const evidenceResults = useMemo(() => {
+    if (isMixed) return []
 
-  const evidenceItems = selectedClaims.flatMap((claim) => {
-    const source = sources.find(
-      (item) => item.id === claim.sourceId,
-    )
-
-    const phone = selectedPhones.find(
-      (item) => item.id === claim.phoneId,
-    )
-
-    if (!source || !phone) {
-      return []
+    if (evidence) {
+      return evidence.filter(
+        (result) =>
+          result.mode === mode &&
+          result.isSimulated === isSample &&
+          selectedPhones.some(
+            (phone) => phone.id === result.phoneId,
+          ),
+      )
     }
 
-    return [
-      {
-        claim,
+    return selectedPhones.flatMap((phone) =>
+      verifyPhoneEvidence(
+        phone.id,
+        claims,
+        sources,
+        mode,
+      ),
+    )
+  }, [
+    evidence,
+    selectedPhones,
+    mode,
+    isSample,
+    isMixed,
+  ])
+
+  const evidenceMap = useMemo(
+    () =>
+      new Map(
+        evidenceResults.map((result) => [
+          `${result.phoneId}:${result.specPath}`,
+          result,
+        ]),
+      ),
+    [evidenceResults],
+  )
+
+  const rows = useMemo(() => {
+    const sourceMap = new Map(
+      sources.map((source) => [
+        source.id,
         source,
+      ]),
+    )
+
+    const phoneMap = new Map(
+      selectedPhones.map((phone) => [
+        phone.id,
         phone,
-        label:
-          specificationLabels[claim.specPath] ??
-          claim.specPath,
-      },
-    ]
-  })
+      ]),
+    )
 
-  const visibleEvidence = evidenceItems.filter((item) => {
-    const matchesPhone =
-      phoneFilter === 'ALL' ||
-      item.phone.id === phoneFilter
+    return claims.flatMap((claim) => {
+      const phone = phoneMap.get(claim.phoneId)
+      const source = sourceMap.get(claim.sourceId)
 
-    const matchesSource =
-      sourceFilter === 'ALL' ||
-      item.source.type === sourceFilter
+      if (!phone || !source) return []
+
+      const result = evidenceMap.get(
+        `${claim.phoneId}:${claim.specPath}`,
+      )
+
+      const eligible =
+        result?.evidence.some(
+          (item) => item.claim.id === claim.id,
+        ) ?? false
+
+      const tier: VerificationTier =
+        eligible && result
+          ? result.tier
+          : 'UNVERIFIED'
+
+      return [
+        {
+          claim,
+          phone,
+          source,
+          result,
+          eligible,
+          tier,
+        },
+      ]
+    })
+  }, [selectedPhones, evidenceMap])
+
+  const filteredRows = rows.filter((row) => {
+    const query = search.trim().toLowerCase()
 
     const searchableText = [
-      item.phone.name,
-      item.label,
-      item.claim.specPath,
-      item.claim.exactQuote,
-      String(item.claim.value),
-      item.source.name,
-      sourceLabels[item.source.type],
+      row.phone.name,
+      row.source.name,
+      row.claim.exactQuote,
+      row.claim.specPath,
+      getSpecLabel(row.claim.specPath),
+      String(row.claim.value),
     ]
       .join(' ')
       .toLowerCase()
 
-    const matchesSearch = searchableText.includes(
-      search.trim().toLowerCase(),
-    )
-
     return (
-      matchesPhone &&
-      matchesSource &&
-      matchesSearch
+      (!query ||
+        searchableText.includes(query)) &&
+      (phoneFilter === 'all' ||
+        row.phone.id === phoneFilter) &&
+      (sourceFilter === 'all' ||
+        row.source.type === sourceFilter) &&
+      (tierFilter === 'all' ||
+        row.tier === tierFilter)
     )
   })
 
-  const sampleCount = selectedClaims.filter(
-    (claim) => claim.isSample,
-  ).length
+  const verifiedGroups =
+    evidenceResults.filter(
+      (result) => result.tier === 'VERIFIED',
+    ).length
+
+  const singleSourceGroups =
+    evidenceResults.filter(
+      (result) =>
+        result.tier === 'SINGLE_SOURCE',
+    ).length
+
+  const conflictingGroups =
+    evidenceResults.filter(
+      (result) => result.tier === 'CONFLICTING',
+    ).length
+
+  const unverifiedGroups =
+    evidenceResults.filter(
+      (result) => result.tier === 'UNVERIFIED',
+    ).length
+
+  const sourceCount = new Set(
+    rows.map((row) => row.source.id),
+  ).size
 
   function resetFilters() {
     setSearch('')
-    setPhoneFilter('ALL')
-    setSourceFilter('ALL')
+    setPhoneFilter('all')
+    setSourceFilter('all')
+    setTierFilter('all')
     setExpandedClaim(null)
+  }
+
+  if (isMixed) {
+    return (
+      <section className="premium-card p-5">
+        <h2 className="text-xl text-petrol">
+          Evidence unavailable
+        </h2>
+
+        <p className="mt-2 text-sm text-slate-muted">
+          Sample and real phones cannot be
+          compared together.
+        </p>
+      </section>
+    )
   }
 
   return (
     <section className="space-y-4">
+      {/* Header */}
 
-      {/* ========================================
-          EVIDENCE WORKSPACE HEADER
-      ======================================== */}
-
-      <article className="premium-card p-5">
-
-        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-
+      <div className="premium-card p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-
-            <p className="text-[10px] font-semibold tracking-[0.18em] text-verified">
-              PROOF-FIRST INTELLIGENCE
+            <p className="text-[10px] font-semibold uppercase tracking-widest text-verified">
+              Evidence intelligence
             </p>
 
-            <h2 className="mt-1 text-2xl font-bold text-petrol">
-              Evidence Explorer
+            <h2 className="mt-1 text-2xl text-petrol">
+              Inspect the proof.
             </h2>
 
-            <p className="mt-1 text-sm text-slate-muted">
-              Every claim deserves a source.
-              Explore the evidence behind the specifications.
+            <p className="mt-2 max-w-2xl text-sm text-slate-muted">
+              Explore individual claims, source
+              metadata, verification results and
+              conflicting evidence.
             </p>
-
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
-
-            <div className="rounded-xl bg-porcelain p-3">
-
-              <p className="numeric-text text-2xl font-bold text-petrol">
-                {selectedClaims.length}
-              </p>
-
-              <p className="text-xs text-slate-muted">
-                Claims
-              </p>
-
-            </div>
-
-            <div className="rounded-xl bg-jade p-3">
-
-              <p className="numeric-text text-2xl font-bold text-petrol">
-                {selectedSources.length}
-              </p>
-
-              <p className="text-xs text-petrol">
-                Sources
-              </p>
-
-            </div>
-
-            <div className="rounded-xl bg-glacier p-3">
-
-              <p className="numeric-text text-2xl font-bold text-petrol">
-                {sampleCount}
-              </p>
-
-              <p className="text-xs text-slate-muted">
-                Sample claims
-              </p>
-
-            </div>
-
-          </div>
-
+          {isSample && (
+            <span className="rounded-full bg-glacier px-3 py-1 text-xs font-medium text-petrol">
+              Simulation mode
+            </span>
+          )}
         </div>
 
-      </article>
+        {/* Summary */}
 
-      {/* ========================================
-          TRANSPARENCY NOTICE
-      ======================================== */}
+        <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            {
+              label: 'Claims',
+              value: rows.length,
+            },
+            {
+              label: 'Sources',
+              value: sourceCount,
+            },
+            {
+              label: 'Verified groups',
+              value: verifiedGroups,
+            },
+            {
+              label: 'Single-source groups',
+              value: singleSourceGroups,
+            },
+            {
+              label: 'Conflicting groups',
+              value: conflictingGroups,
+            },
+            {
+              label: 'Unverified groups',
+              value: unverifiedGroups,
+            },
+          ].map((stat) => (
+            <div
+              key={stat.label}
+              className="rounded-xl border border-mineral bg-porcelain p-3"
+            >
+              <p className="text-[11px] text-slate-muted">
+                {stat.label}
+              </p>
 
-      <div className="rounded-panel border border-[#DCC7B8] bg-[#FAF1E9] p-4">
-
-        <div className="flex items-start gap-3">
-
-          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#F1DFD1] font-bold text-warning">
-            !
-          </div>
-
-          <div>
-
-            <h3 className="text-sm font-bold text-warning">
-              Evidence transparency
-            </h3>
-
-            <p className="mt-1 text-xs leading-relaxed text-carbon">
-
-              {sampleCount > 0 &&
-                'Sample evidence is fictional and intended only for demonstration. '}
-
-              Verification has not been performed.
-              Source disclosure visibility does not establish
-              whether content is sponsored or independent.
-
-            </p>
-
-          </div>
-
+              <p className="numeric-text mt-1 text-2xl font-semibold text-petrol">
+                {stat.value}
+              </p>
+            </div>
+          ))}
         </div>
 
+        <p className="mt-3 text-xs text-slate-muted">
+          Verification groups represent a unique
+          phone and specification combination.
+          Multiple claims may belong to one group.
+        </p>
+
+        {isSample && (
+          <div className="mt-4 rounded-xl border border-mineral bg-jade/30 p-3 text-xs leading-relaxed text-petrol">
+            All displayed claims and sources are
+            fictional sample data. Verification
+            results are simulations, not
+            real-world proof.
+          </div>
+        )}
       </div>
 
-      {/* ========================================
-          SEARCH AND FILTERS
-      ======================================== */}
+      {/* Filters */}
 
-      <article className="premium-card p-4">
-
-        <div className="grid gap-3 md:grid-cols-[1.5fr_1fr_1fr_auto]">
-
-          {/* SEARCH */}
-
-          <div>
-
-            <label
-              htmlFor="evidence-search"
-              className="mb-1.5 block text-xs font-medium text-slate-muted"
-            >
+      <div className="premium-card p-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-petrol">
               Search evidence
-            </label>
+            </span>
 
-            <div className="flex items-center gap-2 rounded-xl border border-mineral bg-porcelain px-3">
+            <input
+              type="search"
+              value={search}
+              onChange={(event) =>
+                setSearch(event.target.value)
+              }
+              placeholder="Battery, camera, source..."
+              className="w-full rounded-control border border-mineral bg-porcelain px-3 py-2.5 text-sm text-carbon outline-none"
+            />
+          </label>
 
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                aria-hidden="true"
-                className="shrink-0 text-slate-muted"
-              >
-                <circle
-                  cx="10.5"
-                  cy="10.5"
-                  r="6.5"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                />
-                <path
-                  d="M16 16L21 21"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                />
-              </svg>
-
-              <input
-                id="evidence-search"
-                type="search"
-                value={search}
-                onChange={(event) =>
-                  setSearch(event.target.value)
-                }
-                placeholder="Battery, display, reviewer..."
-                className="w-full min-w-0 bg-transparent py-3 text-sm"
-              />
-
-            </div>
-
-          </div>
-
-          {/* PHONE FILTER */}
-
-          <div>
-
-            <label
-              htmlFor="evidence-phone"
-              className="mb-1.5 block text-xs font-medium text-slate-muted"
-            >
-              Product
-            </label>
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-petrol">
+              Phone
+            </span>
 
             <select
-              id="evidence-phone"
               value={phoneFilter}
               onChange={(event) =>
                 setPhoneFilter(event.target.value)
               }
-              className="w-full rounded-xl border border-mineral bg-porcelain px-3 py-3 text-sm"
+              className="w-full rounded-control border border-mineral bg-porcelain px-3 py-2.5 text-sm text-carbon"
             >
-
-              <option value="ALL">
-                All products
+              <option value="all">
+                All phones
               </option>
 
               {selectedPhones.map((phone) => (
-
                 <option
                   key={phone.id}
                   value={phone.id}
                 >
                   {phone.name}
                 </option>
-
               ))}
-
             </select>
+          </label>
 
-          </div>
-
-          {/* SOURCE FILTER */}
-
-          <div>
-
-            <label
-              htmlFor="evidence-source"
-              className="mb-1.5 block text-xs font-medium text-slate-muted"
-            >
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-petrol">
               Source type
-            </label>
+            </span>
 
             <select
-              id="evidence-source"
               value={sourceFilter}
               onChange={(event) =>
-                setSourceFilter(
-                  event.target.value as SourceFilter,
-                )
+                setSourceFilter(event.target.value)
               }
-              className="w-full rounded-xl border border-mineral bg-porcelain px-3 py-3 text-sm"
+              className="w-full rounded-control border border-mineral bg-porcelain px-3 py-2.5 text-sm text-carbon"
             >
-
-              <option value="ALL">
+              <option value="all">
                 All sources
               </option>
 
@@ -459,406 +569,331 @@ function EvidenceExplorer({
               <option value="REVIEWER">
                 Reviewer
               </option>
-
             </select>
+          </label>
 
-          </div>
+          <label className="space-y-1">
+            <span className="text-xs font-medium text-petrol">
+              Verification
+            </span>
 
-          {/* RESET FILTERS */}
+            <select
+              value={tierFilter}
+              onChange={(event) =>
+                setTierFilter(event.target.value)
+              }
+              className="w-full rounded-control border border-mineral bg-porcelain px-3 py-2.5 text-sm text-carbon"
+            >
+              <option value="all">
+                All verification tiers
+              </option>
 
-          <button
-            onClick={resetFilters}
-            className="self-end rounded-xl border border-mineral px-4 py-3 text-sm font-medium text-petrol transition-colors hover:bg-sage"
-          >
-            Reset
-          </button>
-
+              {Object.entries(tierConfig).map(
+                ([tier, config]) => (
+                  <option
+                    key={tier}
+                    value={tier}
+                  >
+                    {config.label}
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
         </div>
 
-      </article>
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <p
+            className="text-xs text-slate-muted"
+            aria-live="polite"
+          >
+            Showing {filteredRows.length} of{' '}
+            {rows.length} claims
+          </p>
 
-      {/* RESULTS COUNT */}
-
-      <div className="flex items-center justify-between px-1">
-
-        <p
-          aria-live="polite"
-          className="text-xs text-slate-muted"
-        >
-          Showing {visibleEvidence.length} of{' '}
-          {selectedClaims.length} claims
-        </p>
-
-        <span className="text-xs font-medium text-slate-muted">
-          Verification pending
-        </span>
-
+          <AnimatedButton
+            variant="ghost"
+            size="sm"
+            onClick={resetFilters}
+          >
+            Reset filters
+          </AnimatedButton>
+        </div>
       </div>
 
-      {/* ========================================
-          EVIDENCE CARDS
-      ======================================== */}
-
-      {visibleEvidence.map((item) => {
-
-        const { claim, source, phone, label } = item
-
-        const isExpanded =
-          expandedClaim === claim.id
-
-        const safeUrl = getSafeSourceUrl(source.url)
-
-        return (
-
-          <article
-            key={claim.id}
-            className="premium-card overflow-hidden"
-          >
-
-            {/* CLAIM SUMMARY */}
-
-            <div className="p-4 sm:p-5">
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-
-                <div className="flex flex-wrap items-center gap-2">
-
-                  <span className="rounded-full bg-sage px-3 py-1 text-xs font-medium text-petrol">
-                    {phone.name}
-                  </span>
-
-                  <span className="rounded-full bg-porcelain px-3 py-1 text-xs text-slate-muted">
-                    {sourceLabels[source.type]}
-                  </span>
-
-                  {claim.isSample && (
-
-                    <span className="rounded-full border border-[#DCC7B8] bg-[#FAF1E9] px-3 py-1 text-xs font-medium text-warning">
-                      Sample
-                    </span>
-
-                  )}
-
-                </div>
-
-                <span className="rounded-full border border-mineral bg-porcelain px-3 py-1 text-xs font-medium text-unverified">
-                  Unverified
-                </span>
-
-              </div>
-
-              {/* CLAIM VALUE */}
-
-              <div className="mt-4">
-
-                <p className="text-xs text-slate-muted">
-                  {label}
-                </p>
-
-                <h3 className="numeric-text mt-1 text-2xl font-bold text-petrol">
-
-                  {formatClaimValue(
-                    claim.value,
-                    claim.specPath,
-                  )}
-
-                </h3>
-
-              </div>
-
-              {/* EXACT QUOTE */}
-
-              <blockquote className="mt-4 rounded-r-xl border-l-4 border-verified bg-porcelain p-4">
-
-                <p className="mb-1 text-[10px] font-semibold tracking-[0.15em] text-verified">
-                  RECORDED EVIDENCE QUOTE
-                </p>
-
-                <p className="break-words text-sm leading-relaxed text-carbon">
-                  “{claim.exactQuote}”
-                </p>
-
-              </blockquote>
-
-              {/* SOURCE SUMMARY */}
-
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-
-                <div>
-
-                  <p className="text-xs text-slate-muted">
-                    Source
-                  </p>
-
-                  <p className="mt-1 text-sm font-medium text-petrol">
-                    {source.name}
-                  </p>
-
-                </div>
-
-                <button
-                  onClick={() =>
-                    setExpandedClaim(
-                      isExpanded ? null : claim.id,
-                    )
-                  }
-                  aria-expanded={isExpanded}
-                  aria-controls={`details-${claim.id}`}
-                  className="rounded-xl border border-mineral px-4 py-2 text-xs font-semibold text-petrol transition-colors hover:bg-sage"
-                >
-
-                  {isExpanded
-                    ? 'Hide details'
-                    : 'Inspect evidence'}
-
-                  <span
-                    aria-hidden="true"
-                    className="ml-2"
-                  >
-                    {isExpanded ? '−' : '+'}
-                  </span>
-
-                </button>
-
-              </div>
-
-            </div>
-
-            {/* ========================================
-                EXPANDED EVIDENCE DETAILS
-            ======================================== */}
-
-            {isExpanded && (
-
-              <div
-                id={`details-${claim.id}`}
-                className="border-t border-mineral bg-porcelain p-5"
-              >
-
-                <h4 className="mb-4 text-sm font-bold text-petrol">
-                  Evidence metadata
-                </h4>
-
-                <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-
-                  {[
-                    {
-                      label: 'Claim ID',
-                      value: claim.id,
-                    },
-                    {
-                      label: 'Source ID',
-                      value: source.id,
-                    },
-                    {
-                      label: 'Specification path',
-                      value: claim.specPath,
-                    },
-                    {
-                      label: 'Source type',
-                      value: sourceLabels[source.type],
-                    },
-                    {
-                      label: 'Published at',
-                      value: formatDate(
-                        source.publishedAt,
-                      ),
-                    },
-                    {
-                      label: 'Evidence timestamp',
-                      value: formatDate(
-                        claim.timestamp,
-                      ),
-                    },
-                    {
-                      label: 'Disclosure',
-                      value:
-                        disclosureLabels[
-                          source.disclosureStatus
-                        ],
-                    },
-                    {
-                      label: 'Recorded independence group',
-                      value: source.independenceGroup,
-                    },
-                    {
-                      label: 'Verification status',
-                      value: 'Not evaluated',
-                    },
-                  ].map((detail) => (
-
-                    <div
-                      key={detail.label}
-                      className="rounded-xl border border-mineral bg-white p-3"
-                    >
-
-                      <dt className="text-xs text-slate-muted">
-                        {detail.label}
-                      </dt>
-
-                      <dd className="mt-1 break-words text-sm font-medium text-petrol">
-                        {detail.value}
-                      </dd>
-
-                    </div>
-
-                  ))}
-
-                </dl>
-
-                {/* SOURCE LINK */}
-
-                <div className="mt-4 rounded-xl border border-mineral bg-white p-4">
-
-                  <p className="text-xs text-slate-muted">
-                    Original source
-                  </p>
-
-                  {safeUrl && !source.isSample ? (
-
-                    <a
-                      href={safeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-2 inline-block text-sm font-semibold text-verified underline"
-                    >
-                      Open original source ↗
-                    </a>
-
-                  ) : (
-
-                    <p className="mt-1 text-sm text-slate-muted">
-
-                      {source.isSample
-                        ? 'No external link — fictional sample source.'
-                        : 'Original source link unavailable.'}
-
-                    </p>
-
-                  )}
-
-                </div>
-
-                {/* VERIFICATION DISCLAIMER */}
-
-                <p className="mt-4 text-xs leading-relaxed text-slate-muted">
-
-                  A recorded quote is not proof of accuracy.
-                  Source independence, quote authenticity
-                  and agreement between sources must be
-                  evaluated before verification.
-
-                </p>
-
-              </div>
-
-            )}
-
-          </article>
-
-        )
-      })}
-
-      {/* ========================================
-          EMPTY STATE
-      ======================================== */}
-
-      {visibleEvidence.length === 0 && (
-
-        <article className="premium-card p-10 text-center">
-
-          <div className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-sage text-xl text-petrol">
-            ?
-          </div>
-
-          <h3 className="text-lg font-bold text-petrol">
+      {/* Evidence cards */}
+
+      {filteredRows.length === 0 ? (
+        <div className="premium-card p-8 text-center">
+          <h3 className="text-lg text-petrol">
             No matching evidence
           </h3>
 
           <p className="mt-2 text-sm text-slate-muted">
-            Try another search term or reset your filters.
+            Try changing your search or filters.
           </p>
 
-          <button
+          <AnimatedButton
+            className="mt-4"
+            variant="outline"
             onClick={resetFilters}
-            className="mt-4 rounded-xl bg-petrol px-5 py-2.5 text-sm text-white"
           >
-            Reset filters
-          </button>
+            Clear filters
+          </AnimatedButton>
+        </div>
+      ) : (
+        <div className="grid gap-3 lg:grid-cols-2">
+          {filteredRows.map((row) => {
+            const {
+              claim,
+              source,
+              phone,
+              result,
+              tier,
+              eligible,
+            } = row
 
-        </article>
+            const expanded =
+              expandedClaim === claim.id
 
+            const safeUrl = getSafeUrl(source.url)
+
+            return (
+              <article
+                key={claim.id}
+                className="premium-card min-w-0 p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-muted">
+                    {phone.name}
+                  </span>
+
+                  <TierBadge
+                    tier={tier}
+                    isSimulated={isSample}
+                  />
+                </div>
+
+                <h3 className="mt-3 text-lg text-petrol">
+                  {getSpecLabel(claim.specPath)}
+                </h3>
+
+                <p className="numeric-text mt-1 text-2xl font-semibold text-carbon">
+                  {formatValue(
+                    claim.value,
+                    claim.specPath,
+                  )}
+                </p>
+
+                <blockquote className="mt-3 break-words rounded-xl border-l-2 border-verified bg-porcelain p-3 text-sm leading-relaxed text-carbon">
+                  “{claim.exactQuote}”
+                </blockquote>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <span className="rounded-md bg-glacier/60 px-2 py-1 text-[10px] text-petrol">
+                    {sourceLabels[source.type]}
+                  </span>
+
+                  {claim.isSample && (
+                    <span className="rounded-md bg-porcelain px-2 py-1 text-[10px] text-slate-muted">
+                      Sample claim
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3 border-t border-mineral pt-3">
+                  <p className="text-xs font-semibold text-petrol">
+                    {source.name}
+                  </p>
+
+                  <p className="mt-1 text-[11px] text-slate-muted">
+                    {
+                      disclosureLabels[
+                        source.disclosureStatus
+                      ]
+                    }
+                  </p>
+                </div>
+
+                <div className="mt-3 rounded-lg bg-porcelain p-3">
+                  <p className="text-xs font-medium text-petrol">
+                    Verification summary
+                  </p>
+
+                  <p className="mt-1 text-xs leading-relaxed text-slate-muted">
+                    {eligible
+                      ? tierConfig[tier].description
+                      : 'This claim is not eligible for verification under the current rules.'}
+                  </p>
+
+                  {result && (
+                    <p className="mt-2 text-[11px] text-slate-muted">
+                      Specification group:{' '}
+                      {result.independentSourceCount}{' '}
+                      independent source group(s)
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() =>
+                    setExpandedClaim(
+                      expanded ? null : claim.id,
+                    )
+                  }
+                  className="mt-3 flex w-full items-center justify-between rounded-lg border border-mineral px-3 py-2.5 text-xs font-medium text-petrol hover:bg-porcelain"
+                >
+                  Inspect evidence details
+
+                  <span aria-hidden="true">
+                    {expanded ? '−' : '+'}
+                  </span>
+                </button>
+
+                <AnimatedPanel
+                  panelKey={claim.id}
+                  isOpen={expanded}
+                  variant="expand"
+                >
+                  <div className="space-y-3 pt-3">
+                    <dl className="grid gap-2 rounded-xl bg-porcelain p-3 text-xs">
+                      {[
+                        [
+                          'Claim ID',
+                          claim.id,
+                        ],
+                        [
+                          'Source ID',
+                          source.id,
+                        ],
+                        [
+                          'Specification',
+                          claim.specPath,
+                        ],
+                        [
+                          'Claim timestamp',
+                          formatDate(
+                            claim.timestamp,
+                          ),
+                        ],
+                        [
+                          'Published date',
+                          formatDate(
+                            source.publishedAt,
+                          ),
+                        ],
+                        [
+                          'Recorded independence group',
+                          source.independenceGroup,
+                        ],
+                        [
+                          'Eligibility',
+                          eligible
+                            ? 'Eligible'
+                            : 'Excluded',
+                        ],
+                      ].map(([label, value]) => (
+                        <div key={label}>
+                          <dt className="text-slate-muted">
+                            {label}
+                          </dt>
+
+                          <dd className="mt-0.5 break-all font-medium text-carbon">
+                            {value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+
+                    {result && (
+                      <div>
+                        <h4 className="text-xs font-semibold text-petrol">
+                          Group verification reasoning
+                        </h4>
+
+                        <ul className="mt-2 space-y-1.5">
+                          {result.reasons.map(
+                            (reason) => (
+                              <li
+                                key={reason}
+                                className="text-xs leading-relaxed text-slate-muted"
+                              >
+                                • {reason}
+                              </li>
+                            ),
+                          )}
+                        </ul>
+                      </div>
+                    )}
+
+                    {safeUrl &&
+                    !claim.isSample &&
+                    !source.isSample ? (
+                      <a
+                        href={safeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex text-xs font-semibold text-verified underline"
+                      >
+                        Open original source
+                      </a>
+                    ) : (
+                      <p className="text-xs text-slate-muted">
+                        Original source link
+                        unavailable.
+                      </p>
+                    )}
+                  </div>
+                </AnimatedPanel>
+              </article>
+            )
+          })}
+        </div>
       )}
 
-      {/* ========================================
-          VERIFICATION FRAMEWORK
-      ======================================== */}
+      {/* Verification methodology */}
 
-      <article className="premium-card p-5">
-
-        <h3 className="text-lg font-bold text-petrol">
-          Understanding evidence status
+      <div className="premium-card p-5">
+        <h3 className="text-lg text-petrol">
+          How verification works
         </h3>
 
-        <p className="mt-1 text-xs text-slate-muted">
-          Planned verification framework.
-          Automated evaluation is not active yet.
-        </p>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-
-          {[
-            {
-              title: 'Verified',
-              description:
-                'At least two validated independent sources agree.',
-              style: 'bg-jade text-verified',
-            },
-            {
-              title: 'Single-source',
-              description:
-                'Only one independent supporting source is available.',
-              style: 'bg-glacier text-petrol',
-            },
-            {
-              title: 'Conflicting',
-              description:
-                'Available evidence contains incompatible claims.',
-              style: 'bg-[#F8E6E6] text-contradiction',
-            },
-            {
-              title: 'Unverified',
-              description:
-                'Evidence is missing or has not been adequately validated.',
-              style: 'bg-porcelain text-unverified',
-            },
-          ].map((status) => (
-
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          {(
+            Object.keys(
+              tierConfig,
+            ) as VerificationTier[]
+          ).map((tier) => (
             <div
-              key={status.title}
+              key={tier}
               className="rounded-xl border border-mineral p-3"
             >
+              <TierBadge
+                tier={tier}
+                isSimulated={isSample}
+              />
 
-              <span
-                className={`inline-block rounded-full px-3 py-1 text-xs font-semibold ${status.style}`}
-              >
-                {status.title}
-              </span>
-
-              <p className="mt-3 text-xs leading-relaxed text-slate-muted">
-                {status.description}
+              <p className="mt-2 text-xs leading-relaxed text-slate-muted">
+                {tierConfig[tier].description}
               </p>
-
             </div>
-
           ))}
-
         </div>
 
-      </article>
-
+        <div className="mt-4 rounded-xl bg-porcelain p-3">
+          <p className="text-xs leading-relaxed text-slate-muted">
+            Source independence is based on recorded
+            group metadata. Different websites are
+            not necessarily independent sources.
+            Disclosure visibility does not establish
+            sponsorship or bias. Real evidence
+            requires external validation.
+          </p>
+        </div>
+      </div>
     </section>
   )
 }
 
-export default EvidenceExplorer
