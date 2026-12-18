@@ -1,4 +1,6 @@
-import type { Retailer } from '@truecompare/shared'
+import type {
+  Retailer,
+} from '@truecompare/shared'
 
 import type {
   DiscoveryRequest,
@@ -8,6 +10,10 @@ import type {
   DiscoveredProduct,
   DiscoveryProviderStatus,
 } from '../../schemas/discovery-response.schema.js'
+
+import type {
+  ProductCandidate,
+} from '../../schemas/product-candidate.schema.js'
 
 export type DiscoverySearchMode =
   DiscoveryRequest['searchMode']
@@ -26,6 +32,8 @@ export interface ProviderCapabilities {
   supportsAvailability: boolean
 
   supportsProductImages: boolean
+
+  supportsProductCandidates?: boolean
 }
 
 export interface ProviderSearchContext {
@@ -40,6 +48,8 @@ export interface ProviderSearchResult {
   status: DiscoveryProviderStatus
 
   products: DiscoveredProduct[]
+
+  candidates?: ProductCandidate[]
 
   message: string | null
 

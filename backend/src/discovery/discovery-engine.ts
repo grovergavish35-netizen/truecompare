@@ -1,4 +1,4 @@
-import {
+﻿import {
   discoveryRequestSchema,
 } from '../schemas/discovery-request.schema.js'
 
@@ -8,58 +8,140 @@ import {
   type DiscoveredProduct,
 } from '../schemas/discovery-response.schema.js'
 
-import {
-  providerRegistry,
-} from './providers/provider.registry.js'
+import type {
+  ProductCandidate,
+} from '../schemas/product-candidate.schema.js'
 
 import {
   normalizeSearchQuery,
 } from './query-normalizer.js'
 
 import {
+  providerRegistry,
+} from './providers/provider.registry.js'
+
+import {
   executeProvider,
 } from './provider-executor.js'
+
+function hasRelevantIdentity(
+  candidate: ProductCandidate
+): boolean {
+
+  const identityFactors = candidate.match.factors.filter(
+    factor =>
+      (
+        factor.field === 'brand' ||
+        factor.field === 'model'
+      ) &&
+      factor.expected !== null
+  )
+
+  if (identityFactors.length === 0) {
+    return true
+  }
+
+  const modelFactor = identityFactors.find(
+    factor => factor.field === 'model'
+  )
+
+  if (modelFactor) {
+    return modelFactor.status === 'MATCH'
+  }
+
+  return identityFactors.some(
+    factor => factor.status === 'MATCH'
+  )
+}
 
 export async function discoverProducts(
   input: unknown
 ): Promise<DiscoveryResponse> {
+
   const startedAt = Date.now()
 
   const request = discoveryRequestSchema.parse(input)
 
-  const query = normalizeSearchQuery(request)
+  const normalized = normalizeSearchQuery(request)
+
+  const warnings: string[] = []
 
   const providers =
     providerRegistry.getEligibleProviders(request)
 
-  const warnings: string[] = []
-
   if (providers.length === 0) {
     warnings.push(
-      'No eligible discovery providers are registered'
+      'No eligible discovery providers are available.'
     )
   }
 
   const executions = await Promise.all(
-    providers.map((provider) =>
+    providers.map(provider =>
       executeProvider(provider, {
         request,
-        normalizedQuery: query.normalizedQuery,
+        normalizedQuery: normalized.normalizedQuery,
       })
     )
   )
 
   const providerResults = executions.map(
-    (execution) => execution.provider
+    execution => execution.provider
   )
 
-  const collectedProducts: DiscoveredProduct[] = []
+  const productMap =
+    new Map<string, DiscoveredProduct>()
+
+  const candidateMap =
+    new Map<string, ProductCandidate>()
+
+  const hasBudgetFilter =
+    request.minPrice !== undefined ||
+    request.maxPrice !== undefined
+
+  function isWithinBudget(
+    price: number | null
+  ): boolean {
+
+    if (!hasBudgetFilter) {
+      return true
+    }
+
+    if (price === null) {
+      return false
+    }
+
+    if (
+      request.minPrice !== undefined &&
+      price < request.minPrice
+    ) {
+      return false
+    }
+
+    if (
+      request.maxPrice !== undefined &&
+      price > request.maxPrice
+    ) {
+      return false
+    }
+
+    return true
+  }
+
+  let mismatchCount = 0
+
+  let irrelevantCount = 0
+
+  let unknownCategoryCount = 0
 
   for (const execution of executions) {
+
     warnings.push(...execution.warnings)
 
-    for (const result of execution.products) {
-      if (result.product.isSample) {
+    // Process existing product records.
+
+    for (const discovered of execution.products) {
+
+      if (discovered.product.isSample) {
         warnings.push(
           'Sample product excluded from live discovery'
         )
@@ -68,101 +150,259 @@ export async function discoverProducts(
 
       if (
         request.category &&
-        result.product.category !== request.category
+        discovered.product.category !== request.category
       ) {
         continue
       }
 
-      const offers = result.offers.filter((offer) => {
-        if (!request.retailers.includes(offer.retailer)) {
-          return false
-        }
+      const filteredOffers = discovered.offers.filter(
+        offer => {
 
-        if (offer.matchStatus !== 'EXACT') {
-          return false
-        }
-
-        if (
-          request.minPrice !== undefined ||
-          request.maxPrice !== undefined
-        ) {
-          if (offer.price === null) {
+          if (offer.isSample) {
             return false
           }
 
           if (
-            request.minPrice !== undefined &&
-            offer.price < request.minPrice
+            !request.retailers.includes(offer.retailer)
           ) {
             return false
           }
 
-          if (
-            request.maxPrice !== undefined &&
-            offer.price > request.maxPrice
-          ) {
+          if (offer.matchStatus !== 'EXACT') {
             return false
           }
+
+          if (offer.currency !== request.currency) {
+            return false
+          }
+
+          return isWithinBudget(offer.price)
         }
+      )
 
-        return true
-      })
-
-      const hasBudgetFilter =
-        request.minPrice !== undefined ||
-        request.maxPrice !== undefined
-
-      if (hasBudgetFilter && offers.length === 0) {
+      if (
+        hasBudgetFilter &&
+        filteredOffers.length === 0
+      ) {
         continue
       }
 
-      collectedProducts.push({
-        ...result,
-        offers,
+      const current: DiscoveredProduct = {
+        ...discovered,
+        offers: filteredOffers,
+      }
+
+      const existing =
+        productMap.get(current.product.id)
+
+      if (!existing) {
+        productMap.set(current.product.id, current)
+        continue
+      }
+
+      const preferred =
+        current.relevanceScore > existing.relevanceScore
+          ? current
+          : existing
+
+      const offerMap = new Map(
+        [...existing.offers, ...current.offers].map(
+          offer => [offer.id, offer]
+        )
+      )
+
+      productMap.set(current.product.id, {
+        ...preferred,
+
+        offers: [...offerMap.values()],
+
+        sourceUrls: [
+          ...new Set([
+            ...existing.sourceUrls,
+            ...current.sourceUrls,
+          ]),
+        ],
       })
+    }
+
+    // Process unverified shopping candidates.
+
+    for (const candidate of execution.candidates) {
+
+      if (candidate.match.status === 'MISMATCH') {
+        mismatchCount++
+        continue
+      }
+
+      // Exclude irrelevant product identities.
+
+      if (!hasRelevantIdentity(candidate)) {
+        irrelevantCount++
+        continue
+      }
+
+      if (
+        !request.retailers.includes(
+          candidate.retailer.retailer
+        )
+      ) {
+        continue
+      }
+
+      if (request.category !== undefined) {
+        unknownCategoryCount++
+        continue
+      }
+
+      if (
+        hasBudgetFilter &&
+        candidate.pricing.status !== 'AVAILABLE'
+      ) {
+        continue
+      }
+
+      if (
+        !isWithinBudget(candidate.pricing.price)
+      ) {
+        continue
+      }
+
+      const existing =
+        candidateMap.get(candidate.id)
+
+      if (
+        !existing ||
+        candidate.match.score > existing.match.score
+      ) {
+        candidateMap.set(candidate.id, candidate)
+      }
     }
   }
 
-  const products = collectedProducts
-    .sort((a, b) => b.relevanceScore - a.relevanceScore)
+  if (mismatchCount > 0) {
+    warnings.push(
+      `${mismatchCount} mismatched listings excluded.`
+    )
+  }
+
+  if (irrelevantCount > 0) {
+    warnings.push(
+      `${irrelevantCount} listings excluded due to insufficient product identity relevance.`
+    )
+  }
+
+  if (unknownCategoryCount > 0) {
+    warnings.push(
+      `${unknownCategoryCount} candidates excluded because their category could not be confirmed.`
+    )
+  }
+
+  const products = [...productMap.values()]
+    .sort(
+      (a, b) => b.relevanceScore - a.relevanceScore
+    )
     .slice(0, request.limit)
 
+  const candidates = [...candidateMap.values()]
+    .sort((a, b) => {
+
+      const aPossible =
+        a.match.status === 'POSSIBLE' ? 1 : 0
+
+      const bPossible =
+        b.match.status === 'POSSIBLE' ? 1 : 0
+
+      if (aPossible !== bPossible) {
+        return bPossible - aPossible
+      }
+
+      return b.match.score - a.match.score
+    })
+    .slice(0, request.limit)
+
+  if (candidates.length > 0) {
+
+    warnings.push(
+      'Shopping candidates are unverified and are not eligible for verified price comparison.'
+    )
+
+    if (hasBudgetFilter) {
+      warnings.push(
+        'Candidate budget filtering uses unverified reported prices.'
+      )
+    }
+  }
+
   const completedProviders = providerResults.filter(
-    (provider) =>
+    provider =>
       provider.status === 'SUCCESS' ||
       provider.status === 'NO_RESULTS'
   )
 
-  const hasProviderFailure =
-    completedProviders.length !== providerResults.length
+  const hasProviderFailure = providerResults.some(
+    provider =>
+      provider.status !== 'SUCCESS' &&
+      provider.status !== 'NO_RESULTS'
+  )
+
+  const hasResults =
+    products.length > 0 ||
+    candidates.length > 0
 
   let status: DiscoveryResponse['status']
 
-  if (products.length > 0) {
+  if (hasResults) {
+
     status = hasProviderFailure
       ? 'PARTIAL_SUCCESS'
       : 'SUCCESS'
+
   } else if (completedProviders.length === 0) {
+
     status = 'UNAVAILABLE'
+
+  } else if (hasProviderFailure) {
+
+    status = 'PARTIAL_SUCCESS'
+
+    warnings.push(
+      'No matching results from completed providers. Some providers could not complete the search.'
+    )
+
   } else {
+
     status = 'NO_RESULTS'
   }
 
   if (hasProviderFailure) {
     warnings.push(
-      'Some providers could not complete the search'
+      'Some discovery providers could not complete the search.'
     )
   }
 
   return discoveryResponseSchema.parse({
+
     query: request.query,
-    normalizedQuery: query.normalizedQuery,
+
+    normalizedQuery: normalized.normalizedQuery,
+
     status,
+
     products,
+
+    candidates,
+
     providers: providerResults,
+
     totalResults: products.length,
+
+    totalCandidates: candidates.length,
+
     searchedAt: new Date().toISOString(),
+
     durationMs: Date.now() - startedAt,
+
     warnings: [...new Set(warnings)],
+
   })
 }

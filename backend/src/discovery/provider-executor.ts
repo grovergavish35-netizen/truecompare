@@ -11,20 +11,28 @@ import {
   type DiscoveryProviderStatus,
 } from '../schemas/discovery-response.schema.js'
 
+import {
+  productCandidateSchema,
+  type ProductCandidate,
+} from '../schemas/product-candidate.schema.js'
+
 export interface ProviderExecutionResult {
   products: DiscoveredProduct[]
+  candidates: ProductCandidate[]
   provider: DiscoveryProviderResult
   warnings: string[]
 }
 
-const DEFAULT_TIMEOUT_MS = 10000
+const DEFAULT_TIMEOUT_MS = 20000
 
 export async function executeProvider(
   provider: DiscoveryProvider,
   context: Omit<ProviderSearchContext, 'signal'>,
   timeoutMs = DEFAULT_TIMEOUT_MS
 ): Promise<ProviderExecutionResult> {
+
   const startedAt = Date.now()
+
   const controller = new AbortController()
 
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -32,44 +40,58 @@ export async function executeProvider(
   function createResult(
     status: DiscoveryProviderStatus,
     products: DiscoveredProduct[] = [],
+    candidates: ProductCandidate[] = [],
     message: string | null = null,
     warnings: string[] = []
   ): ProviderExecutionResult {
+
     return {
       products,
+      candidates,
+
       provider: {
         providerId: provider.id,
         providerName: provider.name,
         retailer: provider.retailer,
         status,
+
         resultCount: products.length,
+        candidateCount: candidates.length,
+
         durationMs: Date.now() - startedAt,
         message,
       },
+
       warnings,
     }
   }
 
   try {
+
     if (!provider.isConfigured()) {
       return createResult(
         'NOT_CONFIGURED',
         [],
-        'Provider is not configured'
+        [],
+        'Provider is not configured.'
       )
     }
 
     const timeoutPromise =
-      new Promise<ProviderSearchResult>((resolve) => {
+      new Promise<ProviderSearchResult>(resolve => {
+
         timer = setTimeout(() => {
+
           resolve({
             status: 'TIMEOUT',
             products: [],
-            message: 'Provider request timed out',
+            candidates: [],
+            message: 'Provider request timed out.',
             warnings: [],
           })
 
           controller.abort()
+
         }, timeoutMs)
       })
 
@@ -87,36 +109,84 @@ export async function executeProvider(
       return createResult(
         result.status,
         [],
+        [],
         result.message,
         result.warnings
       )
     }
 
     const validProducts: DiscoveredProduct[] = []
+
+    const validCandidates: ProductCandidate[] = []
+
     const warnings = [...result.warnings]
 
+    let invalidProducts = 0
+
+    let invalidCandidates = 0
+
+    // Validate product records
+
     for (const product of result.products) {
+
       const validation =
         discoveredProductSchema.safeParse(product)
 
-      if (validation.success) {
-        validProducts.push(validation.data)
-      } else {
-        warnings.push(
-          `Invalid product rejected from ${provider.name}`
-        )
+      if (!validation.success) {
+        invalidProducts++
+        continue
       }
+
+      validProducts.push(validation.data)
     }
 
-    if (validProducts.length === 0) {
+    // Validate shopping candidates
+
+    for (const candidate of result.candidates ?? []) {
+
+      const validation =
+        productCandidateSchema.safeParse(candidate)
+
+      if (!validation.success) {
+        invalidCandidates++
+        continue
+      }
+
+      validCandidates.push(validation.data)
+    }
+
+    if (invalidProducts > 0) {
+      warnings.push(
+        `${invalidProducts} invalid product records skipped.`
+      )
+    }
+
+    if (invalidCandidates > 0) {
+      warnings.push(
+        `${invalidCandidates} invalid product candidates skipped.`
+      )
+    }
+
+    const totalValid =
+      validProducts.length + validCandidates.length
+
+    if (totalValid === 0) {
+
+      if (invalidProducts + invalidCandidates > 0) {
+        return createResult(
+          'ERROR',
+          [],
+          [],
+          'Provider returned invalid results.',
+          warnings
+        )
+      }
+
       return createResult(
-        result.products.length > 0
-          ? 'ERROR'
-          : 'NO_RESULTS',
+        'NO_RESULTS',
         [],
-        result.products.length > 0
-          ? 'Provider returned invalid products'
-          : 'No matching products found',
+        [],
+        result.message ?? 'No results found.',
         warnings
       )
     }
@@ -124,16 +194,22 @@ export async function executeProvider(
     return createResult(
       'SUCCESS',
       validProducts,
+      validCandidates,
       result.message,
       warnings
     )
+
   } catch {
+
     return createResult(
       'ERROR',
       [],
-      'Provider execution failed'
+      [],
+      'Provider execution failed.'
     )
+
   } finally {
+
     if (timer !== undefined) {
       clearTimeout(timer)
     }

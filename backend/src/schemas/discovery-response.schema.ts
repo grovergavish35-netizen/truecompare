@@ -6,6 +6,10 @@ import {
   retailerSchema,
 } from '@truecompare/shared'
 
+import {
+  productCandidateSchema,
+} from './product-candidate.schema.js'
+
 export const discoveryProviderStatusSchema = z.enum([
   'SUCCESS',
   'NO_RESULTS',
@@ -21,37 +25,57 @@ export const discoveryProviderResultSchema = z.object({
 
   providerName: z.string().min(1),
 
-  retailer: retailerSchema.nullable().default(null),
+  retailer: retailerSchema
+    .nullable()
+    .default(null),
 
   status: discoveryProviderStatusSchema,
 
-  resultCount: z.number().int().nonnegative(),
+  resultCount: z.number()
+    .int()
+    .nonnegative(),
+
+  candidateCount: z.number()
+    .int()
+    .nonnegative()
+    .default(0),
 
   durationMs: z.number().nonnegative(),
 
-  message: z.string().nullable().default(null),
+  message: z.string()
+    .nullable()
+    .default(null),
 })
 
 export const discoveredProductSchema = z.object({
   product: productSchema,
 
-  offers: z.array(offerSchema).default([]),
+  offers: z.array(offerSchema)
+    .default([]),
 
-  relevanceScore: z.number().min(0).max(100),
+  relevanceScore: z.number()
+    .min(0)
+    .max(100),
 
   sourceUrls: z.array(
-    z.url().refine(
-      (url) => url.startsWith('https://'),
-      'Source URL must use HTTPS'
-    )
+    z.url().refine(value => {
+      const url = new URL(value)
+
+      return (
+        url.protocol === 'https:' &&
+        !url.username &&
+        !url.password
+      )
+    }, 'Invalid HTTPS source URL')
   ).default([]),
+
 }).superRefine((data, ctx) => {
   data.offers.forEach((offer, index) => {
     if (offer.productId !== data.product.id) {
       ctx.addIssue({
         code: 'custom',
         path: ['offers', index, 'productId'],
-        message: 'Offer belongs to a different product',
+        message: 'Offer product ID does not match.',
       })
     }
 
@@ -59,7 +83,7 @@ export const discoveredProductSchema = z.object({
       ctx.addIssue({
         code: 'custom',
         path: ['offers', index, 'isSample'],
-        message: 'Product and offer sample status must agree',
+        message: 'Product and offer data modes must match.',
       })
     }
   })
@@ -77,25 +101,66 @@ export const discoveryResponseSchema = z.object({
     'UNAVAILABLE',
   ]),
 
-  products: z.array(discoveredProductSchema),
+  products: z.array(
+    discoveredProductSchema
+  ),
 
-  providers: z.array(discoveryProviderResultSchema),
+  candidates: z.array(
+    productCandidateSchema
+  ).default([]),
 
-  totalResults: z.number().int().nonnegative(),
+  providers: z.array(
+    discoveryProviderResultSchema
+  ),
+
+  totalResults: z.number()
+    .int()
+    .nonnegative(),
+
+  totalCandidates: z.number()
+    .int()
+    .nonnegative()
+    .default(0),
 
   searchedAt: z.iso.datetime(),
 
   durationMs: z.number().nonnegative(),
 
-  warnings: z.array(z.string()).default([]),
+  warnings: z.array(z.string())
+    .default([]),
+
 }).superRefine((data, ctx) => {
   if (data.totalResults !== data.products.length) {
     ctx.addIssue({
       code: 'custom',
       path: ['totalResults'],
-      message: 'Result count must match returned products',
+      message: 'Product result count does not match.',
     })
   }
+
+  if (
+    data.totalCandidates !== data.candidates.length
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['totalCandidates'],
+      message: 'Candidate result count does not match.',
+    })
+  }
+
+  const candidateIds = new Set<string>()
+
+  data.candidates.forEach((candidate, index) => {
+    if (candidateIds.has(candidate.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['candidates', index, 'id'],
+        message: 'Duplicate candidate ID.',
+      })
+    }
+
+    candidateIds.add(candidate.id)
+  })
 })
 
 export type DiscoveryProviderStatus = z.infer<
