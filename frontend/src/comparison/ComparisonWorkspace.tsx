@@ -1,25 +1,12 @@
-import {
-  useId,
-  useState,
-} from "react";
+import { useState } from "react";
 
-import ComparisonSelectionPanel
-  from "./ComparisonSelectionPanel";
-
-import ComparisonPrioritySelector
-  from "./ComparisonPrioritySelector";
-
-import ComparisonMatrix
-  from "./ComparisonMatrix";
-
-import ComparisonVerdictPanel
-  from "./ComparisonVerdictPanel";
-
-import ComparisonBiasPanel
-  from "./ComparisonBiasPanel";
-
-import ComparisonAIWorkspace
-  from "./ComparisonAIWorkspace";
+import ComparisonSelectionPanel from "./ComparisonSelectionPanel";
+import ComparisonPrioritySelector from "./ComparisonPrioritySelector";
+import ComparisonMatrix from "./ComparisonMatrix";
+import ComparisonVerdictPanel from "./ComparisonVerdictPanel";
+import ComparisonBiasPanel from "./ComparisonBiasPanel";
+import ComparisonAIWorkspace from "./ComparisonAIWorkspace";
+import ResponsiveAIPanel from "./ResponsiveAIPanel";
 
 import {
   getComparisonCompatibility,
@@ -31,10 +18,6 @@ import type {
   ComparisonPriority,
   ComparisonSlot,
 } from "./comparison.types";
-
-// ----------------------------------------
-// Component props
-// ----------------------------------------
 
 interface ComparisonWorkspaceProps {
   selection: ComparisonSelection;
@@ -57,15 +40,20 @@ interface ComparisonWorkspaceProps {
 
   onBack?: () => void;
 
-  supportedSamplePhoneIds?:
-    readonly string[];
+  supportedSamplePhoneIds?: readonly string[];
 
   initialAIPanelOpen?: boolean;
-}
 
-// ----------------------------------------
-// Workspace tabs
-// ----------------------------------------
+  aiPanelOpen?: boolean;
+
+  onAIPanelOpenChange?: (
+    open: boolean
+  ) => void;
+
+  selectionWarnings?: readonly string[];
+
+  onResetComparison?: () => void;
+}
 
 type WorkspaceTab =
   | "SPECIFICATIONS"
@@ -90,10 +78,6 @@ const WORKSPACE_TABS: {
   },
 ];
 
-// ----------------------------------------
-// Main comparison workspace
-// ----------------------------------------
-
 export default function ComparisonWorkspace({
   selection,
   priority,
@@ -103,17 +87,22 @@ export default function ComparisonWorkspace({
   onSwapProducts,
   onBack,
   supportedSamplePhoneIds = [],
-  initialAIPanelOpen = true,
+  initialAIPanelOpen = false,
+  aiPanelOpen: controlledAIPanelOpen,
+  onAIPanelOpenChange,
+  selectionWarnings = [],
+  onResetComparison,
 }: ComparisonWorkspaceProps) {
   const [activeTab, setActiveTab] =
-    useState<WorkspaceTab>(
-      "SPECIFICATIONS"
-    );
+    useState<WorkspaceTab>("SPECIFICATIONS");
 
-  const [aiPanelOpen, setAIPanelOpen] =
-    useState(initialAIPanelOpen);
+  const [
+    localAIPanelOpen,
+    setLocalAIPanelOpen,
+  ] = useState(initialAIPanelOpen);
 
-  const aiPanelId = useId();
+  const aiPanelOpen =
+    controlledAIPanelOpen ?? localAIPanelOpen;
 
   const status =
     getComparisonStatus(selection);
@@ -125,27 +114,50 @@ export default function ComparisonWorkspace({
     Number(Boolean(selection.left)) +
     Number(Boolean(selection.right));
 
+  const uniqueWarnings = [
+    ...new Set(selectionWarnings),
+  ];
+
+  function setAIPanelOpen(open: boolean) {
+    if (controlledAIPanelOpen === undefined) {
+      setLocalAIPanelOpen(open);
+    }
+
+    onAIPanelOpenChange?.(open);
+  }
+
+  function handleResetComparison() {
+    if (!onResetComparison) return;
+
+    onResetComparison();
+
+    setActiveTab("SPECIFICATIONS");
+
+    setAIPanelOpen(false);
+  }
+
   return (
-    <main
+    <div
       className="
-        min-h-screen bg-[#F5F4EF]
+        min-h-dvh min-w-0
+        bg-[#F5F4EF]
         text-[#142F32]
       "
     >
       <div
         className="
-          mx-auto max-w-[1600px]
+          mx-auto w-full max-w-[1600px]
           px-3 pb-28 pt-5
           sm:px-6 sm:pt-7
           lg:px-8 lg:pb-10
         "
       >
         {/* Workspace header */}
+
         <header
           className="
             mb-6 flex flex-wrap
-            items-center justify-between
-            gap-4
+            items-center justify-between gap-4
           "
         >
           <div className="min-w-0">
@@ -171,9 +183,8 @@ export default function ComparisonWorkspace({
 
             <p
               className="
-                text-[10px] font-bold
-                uppercase tracking-[0.2em]
-                text-[#687674]
+                text-[10px] font-bold uppercase
+                tracking-[0.2em] text-[#687674]
               "
             >
               TrueCompare Intelligence
@@ -182,8 +193,7 @@ export default function ComparisonWorkspace({
             <h1
               className="
                 mt-2 text-3xl font-bold
-                tracking-tight
-                text-[#142F32]
+                tracking-tight text-[#142F32]
                 sm:text-4xl
               "
             >
@@ -193,50 +203,78 @@ export default function ComparisonWorkspace({
             <p
               className="
                 mt-2 max-w-xl text-xs
-                leading-relaxed
-                text-[#687674]
+                leading-relaxed text-[#687674]
                 sm:text-sm
               "
             >
               Compare products, understand
-              evidence and explore
-              personalized recommendations.
+              evidence and explore personalized
+              recommendations.
             </p>
           </div>
 
-          {/* AI panel toggle */}
-          <button
-            type="button"
-            aria-expanded={aiPanelOpen}
-            aria-controls={aiPanelId}
-            onClick={() =>
-              setAIPanelOpen(
-                (previous) => !previous
-              )
-            }
-            className="
-              inline-flex min-h-11
-              items-center justify-center
-              gap-2 rounded-xl
-              bg-[#142F32] px-4 py-3
-              text-xs font-bold text-white
-              transition-colors
-              hover:bg-[#23484C]
-              focus-visible:outline-2
-              focus-visible:outline-offset-2
-              focus-visible:outline-[#142F32]
-            "
-          >
-            <SparklesIcon />
+          {/* Workspace actions */}
 
-            {aiPanelOpen
-              ? "Hide AI Studio"
-              : "Open AI Studio"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onResetComparison && (
+              <button
+                type="button"
+                onClick={handleResetComparison}
+                disabled={selectedCount === 0}
+                className="
+                  inline-flex min-h-11
+                  items-center justify-center
+                  gap-2 rounded-xl
+                  border border-[#DFE3DD]
+                  bg-white px-4 py-3
+                  text-xs font-semibold
+                  text-[#142F32]
+                  transition-colors
+                  hover:bg-[#E9EDE8]
+                  disabled:cursor-not-allowed
+                  disabled:opacity-50
+                  focus-visible:outline-2
+                  focus-visible:outline-[#142F32]
+                "
+              >
+                <ResetIcon />
+
+                Reset comparison
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-expanded={aiPanelOpen}
+              onClick={() =>
+                setAIPanelOpen(!aiPanelOpen)
+              }
+              className="
+                inline-flex min-h-11
+                items-center justify-center
+                gap-2 rounded-xl
+                bg-[#142F32] px-4 py-3
+                text-xs font-bold text-white
+                transition-colors
+                hover:bg-[#23484C]
+                focus-visible:outline-2
+                focus-visible:outline-offset-2
+                focus-visible:outline-[#142F32]
+              "
+            >
+              <SparklesIcon />
+
+              {aiPanelOpen
+                ? "Hide AI Studio"
+                : "Open AI Studio"}
+            </button>
+          </div>
         </header>
 
         {/* Workspace status bar */}
+
         <div
+          aria-live="polite"
           className="
             mb-5 flex flex-wrap
             items-center gap-2
@@ -246,9 +284,7 @@ export default function ComparisonWorkspace({
           "
         >
           <StatusChip
-            label={
-              `${selectedCount}/2 products selected`
-            }
+            label={`${selectedCount}/2 products selected`}
           />
 
           <StatusChip
@@ -259,9 +295,7 @@ export default function ComparisonWorkspace({
                   ? "Selection ready"
                   : "Awaiting selection"
             }
-            warning={
-              status === "INCOMPATIBLE"
-            }
+            warning={status === "INCOMPATIBLE"}
           />
 
           {selectedCount === 2 && (
@@ -288,7 +322,47 @@ export default function ComparisonWorkspace({
           )}
         </div>
 
-        {/* Responsive split-screen layout */}
+        {/* Selection warnings */}
+
+        {uniqueWarnings.length > 0 && (
+          <section
+            aria-label="Comparison limitations"
+            aria-live="polite"
+            className="
+              mb-5 rounded-2xl
+              border border-[#E8D6AF]
+              bg-[#F5E8CE] p-4
+            "
+          >
+            <div className="flex items-start gap-3">
+              <WarningIcon />
+
+              <div className="min-w-0">
+                <h2 className="text-xs font-bold text-[#85632B]">
+                  Comparison limitations
+                </h2>
+
+                <ul className="mt-2 list-disc space-y-1.5 pl-4">
+                  {uniqueWarnings.map((warning) => (
+                    <li
+                      key={warning}
+                      className="
+                        break-words text-[11px]
+                        leading-relaxed
+                        text-[#85632B]
+                      "
+                    >
+                      {warning}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Responsive workspace */}
+
         <div
           className={`
             grid min-w-0 items-start gap-5
@@ -303,34 +377,22 @@ export default function ComparisonWorkspace({
           `}
         >
           {/* Main comparison area */}
-          <div
-            className="
-              min-w-0 space-y-5
-            "
-          >
-            {/* Product selection */}
+
+          <div className="min-w-0 space-y-5">
             <ComparisonSelectionPanel
               selection={selection}
-              onSelectProduct={
-                onSelectProduct
-              }
-              onRemoveProduct={
-                onRemoveProduct
-              }
-              onSwapProducts={
-                onSwapProducts
-              }
+              onSelectProduct={onSelectProduct}
+              onRemoveProduct={onRemoveProduct}
+              onSwapProducts={onSwapProducts}
             />
 
-            {/* User priorities */}
             <ComparisonPrioritySelector
               priority={priority}
-              onPriorityChange={
-                onPriorityChange
-              }
+              onPriorityChange={onPriorityChange}
             />
 
-            {/* Workspace view controls */}
+            {/* Workspace navigation */}
+
             <nav
               aria-label="Comparison views"
               className="
@@ -340,96 +402,85 @@ export default function ComparisonWorkspace({
                 bg-white p-2
               "
             >
-              {WORKSPACE_TABS.map(
-                (tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    aria-pressed={
+              {WORKSPACE_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={
+                    activeTab === tab.id
+                  }
+                  onClick={() =>
+                    setActiveTab(tab.id)
+                  }
+                  className={`
+                    min-h-11 flex-1
+                    rounded-xl px-3 py-3
+                    text-[10px] font-bold
+                    transition-colors
+                    focus-visible:outline-2
+                    focus-visible:outline-[#142F32]
+                    sm:text-xs
+                    ${
                       activeTab === tab.id
+                        ? "bg-[#142F32] text-white"
+                        : `
+                          bg-[#F5F4EF]
+                          text-[#687674]
+                          hover:text-[#142F32]
+                        `
                     }
-                    onClick={() =>
-                      setActiveTab(tab.id)
-                    }
-                    className={`
-                      flex-1 rounded-xl
-                      px-3 py-3
-                      text-[10px] font-bold
-                      transition-colors
-                      focus-visible:outline-2
-                      focus-visible:outline-[#142F32]
-                      sm:text-xs
-                      ${
-                        activeTab === tab.id
-                          ? `
-                            bg-[#142F32]
-                            text-white
-                          `
-                          : `
-                            bg-[#F5F4EF]
-                            text-[#687674]
-                            hover:text-[#142F32]
-                          `
-                      }
-                    `}
-                  >
-                    {tab.label}
-                  </button>
-                )
-              )}
+                  `}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </nav>
 
             {/* Active workspace content */}
-            {activeTab ===
-              "SPECIFICATIONS" && (
-              <ComparisonMatrix
-                selection={selection}
-              />
-            )}
 
-            {activeTab === "VERDICT" && (
-              <ComparisonVerdictPanel
-                selection={selection}
-                priority={priority}
-              />
-            )}
+            <div className="min-w-0">
+              {activeTab === "SPECIFICATIONS" && (
+                <ComparisonMatrix
+                  selection={selection}
+                />
+              )}
 
-            {activeTab === "BIAS" && (
-              <ComparisonBiasPanel
-                selection={selection}
-              />
-            )}
+              {activeTab === "VERDICT" && (
+                <ComparisonVerdictPanel
+                  selection={selection}
+                  priority={priority}
+                />
+              )}
+
+              {activeTab === "BIAS" && (
+                <ComparisonBiasPanel
+                  selection={selection}
+                />
+              )}
+            </div>
 
             {/* Verdict shortcut */}
+
             {activeTab !== "VERDICT" && (
               <div
                 className="
-                  flex flex-wrap
-                  items-center
+                  flex flex-wrap items-center
                   justify-between gap-3
-                  rounded-2xl
-                  bg-[#142F32] p-4
-                  text-white
+                  rounded-2xl bg-[#142F32]
+                  p-4 text-white
                 "
               >
                 <div className="min-w-0">
                   <p
                     className="
-                      text-[10px] font-bold
-                      uppercase tracking-wider
-                      text-[#C8E5D5]
+                      text-[10px] font-bold uppercase
+                      tracking-wider text-[#C8E5D5]
                     "
                   >
                     Evidence-based verdict
                   </p>
 
-                  <p
-                    className="
-                      mt-2 text-xs
-                      leading-relaxed
-                      text-[#DCE5EA]
-                    "
-                  >
+                  <p className="mt-2 text-xs leading-relaxed text-[#DCE5EA]">
                     Explore evaluation status
                     and evidence limitations.
                   </p>
@@ -441,7 +492,7 @@ export default function ComparisonWorkspace({
                     setActiveTab("VERDICT")
                   }
                   className="
-                    rounded-xl
+                    min-h-11 rounded-xl
                     bg-[#C8E5D5]
                     px-4 py-3
                     text-[11px] font-bold
@@ -456,7 +507,8 @@ export default function ComparisonWorkspace({
               </div>
             )}
 
-            {/* Workspace transparency */}
+            {/* Transparency notice */}
+
             <div
               className="
                 rounded-2xl border
@@ -464,30 +516,15 @@ export default function ComparisonWorkspace({
                 bg-white p-4
               "
             >
-              <div
-                className="
-                  flex items-start gap-3
-                "
-              >
+              <div className="flex items-start gap-3">
                 <ShieldIcon />
 
-                <div>
-                  <p
-                    className="
-                      text-xs font-bold
-                      text-[#142F32]
-                    "
-                  >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#142F32]">
                     Evidence before conclusions
                   </p>
 
-                  <p
-                    className="
-                      mt-2 text-[11px]
-                      leading-relaxed
-                      text-[#687674]
-                    "
-                  >
+                  <p className="mt-2 text-[11px] leading-relaxed text-[#687674]">
                     Product information,
                     reported prices and
                     source claims may be
@@ -501,75 +538,53 @@ export default function ComparisonWorkspace({
             </div>
           </div>
 
-          {/* AI workspace */}
-          <div
-            id={aiPanelId}
-            hidden={!aiPanelOpen}
-            className={
-              aiPanelOpen
-                ? `
-                  min-w-0
-                  xl:sticky xl:top-24
-                `
-                : "hidden"
-            }
+          {/* Responsive AI assistant */}
+
+          <ResponsiveAIPanel
+            open={aiPanelOpen}
+            onClose={() => setAIPanelOpen(false)}
           >
-            {aiPanelOpen && (
-              <div
-                className="
-                  h-[680px]
-                  max-h-[85dvh]
-                  min-h-[440px]
-                  xl:h-[calc(100dvh-120px)]
-                "
-              >
-                <ComparisonAIWorkspace
-                  selection={selection}
-                  priority={priority}
-                  supportedSamplePhoneIds={
-                    supportedSamplePhoneIds
-                  }
-                  onClose={() =>
-                    setAIPanelOpen(false)
-                  }
-                />
-              </div>
-            )}
-          </div>
+            <div className="h-full min-h-0 min-w-0">
+              <ComparisonAIWorkspace
+                selection={selection}
+                priority={priority}
+                supportedSamplePhoneIds={
+                  supportedSamplePhoneIds
+                }
+                onClose={() =>
+                  setAIPanelOpen(false)
+                }
+              />
+            </div>
+          </ResponsiveAIPanel>
         </div>
 
         {/* Mobile AI quick access */}
+
         {!aiPanelOpen && (
           <div
             className="
-              fixed bottom-24 right-4
-              z-40 xl:hidden
+              fixed right-4 z-40
+              bottom-[calc(6rem+env(safe-area-inset-bottom))]
+              xl:hidden
             "
           >
             <button
               type="button"
-              onClick={() => {
-                setAIPanelOpen(true);
-
-                window.requestAnimationFrame(
-                  () => {
-                    document
-                      .getElementById(
-                        aiPanelId
-                      )
-                      ?.scrollIntoView({
-                        behavior: "auto",
-                        block: "start",
-                      });
-                  }
-                );
-              }}
+              aria-label="Open AI assistant"
+              aria-expanded={false}
+              onClick={() =>
+                setAIPanelOpen(true)
+              }
               className="
-                flex items-center gap-2
+                flex min-h-12
+                items-center gap-2
                 rounded-2xl bg-[#142F32]
                 px-4 py-3
                 text-xs font-bold text-white
                 shadow-lg
+                transition-colors
+                hover:bg-[#23484C]
                 focus-visible:outline-2
                 focus-visible:outline-offset-2
                 focus-visible:outline-[#142F32]
@@ -582,12 +597,12 @@ export default function ComparisonWorkspace({
           </div>
         )}
       </div>
-    </main>
+    </div>
   );
 }
 
 // ----------------------------------------
-// Workspace status chip
+// Status chip
 // ----------------------------------------
 
 function StatusChip({
@@ -605,14 +620,8 @@ function StatusChip({
         text-[10px] font-semibold
         ${
           warning
-            ? `
-              bg-[#F5E8CE]
-              text-[#85632B]
-            `
-            : `
-              bg-[#E9EDE8]
-              text-[#142F32]
-            `
+            ? "bg-[#F5E8CE] text-[#85632B]"
+            : "bg-[#E9EDE8] text-[#142F32]"
         }
       `}
     >
@@ -634,7 +643,7 @@ function StatusChip({
 }
 
 // ----------------------------------------
-// Custom SVG icons
+// Custom icons
 // ----------------------------------------
 
 function SparklesIcon() {
@@ -693,10 +702,7 @@ function ShieldIcon() {
       strokeWidth="1.7"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="
-        mt-0.5 shrink-0
-        text-[#142F32]
-      "
+      className="mt-0.5 shrink-0 text-[#142F32]"
       aria-hidden="true"
     >
       <path
@@ -708,6 +714,49 @@ function ShieldIcon() {
       />
 
       <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+function ResetIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 12a9 9 0 1 1 9 9" />
+
+      <path d="M3 4v8h8" />
+    </svg>
+  );
+}
+
+function WarningIcon() {
+  return (
+    <svg
+      width="21"
+      height="21"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="shrink-0 text-[#85632B]"
+      aria-hidden="true"
+    >
+      <path d="M12 3 2 21h20L12 3Z" />
+
+      <path d="M12 9v5" />
+
+      <path d="M12 17h.01" />
     </svg>
   );
 }

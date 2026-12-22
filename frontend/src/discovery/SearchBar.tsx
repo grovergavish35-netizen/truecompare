@@ -1,8 +1,13 @@
-import { useState } from "react";
+import { useState, useId } from "react";
 import type { FormEvent } from "react";
 
 interface SearchBarProps {
   onSearch: (query: string) => void;
+
+  query?: string;
+  onQueryChange?: (query: string) => void;
+
+  initialQuery?: string;
   isLoading?: boolean;
   disabled?: boolean;
 }
@@ -16,15 +21,45 @@ const SUGGESTED_QUERIES = [
 
 export default function SearchBar({
   onSearch,
+  query: controlledQuery,
+  onQueryChange,
+  initialQuery = "",
   isLoading = false,
   disabled = false,
 }: SearchBarProps) {
-  const [query, setQuery] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [localQuery, setLocalQuery] =
+    useState(initialQuery);
+
+  const [error, setError] =
+    useState<string | null>(null);
+
+  const errorId = useId();
+
+  const isControlled =
+    controlledQuery !== undefined;
+
+  const query = controlledQuery ?? localQuery;
 
   const isDisabled = isLoading || disabled;
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  // Synchronize local or global search state
+
+  function updateQuery(value: string) {
+    const nextQuery = value.slice(0, 500);
+
+    if (!isControlled) {
+      setLocalQuery(nextQuery);
+    }
+
+    onQueryChange?.(nextQuery);
+    setError(null);
+  }
+
+  // Search submission
+
+  function handleSubmit(
+    event: FormEvent<HTMLFormElement>
+  ) {
     event.preventDefault();
 
     if (isDisabled) return;
@@ -45,14 +80,18 @@ export default function SearchBar({
     onSearch(trimmedQuery);
   }
 
+  // Suggestions only prefill the input
+
   function selectSuggestion(suggestion: string) {
-    setQuery(suggestion);
-    setError(null);
+    if (isDisabled) return;
+
+    updateQuery(suggestion);
   }
 
   function clearSearch() {
-    setQuery("");
-    setError(null);
+    if (isDisabled) return;
+
+    updateQuery("");
   }
 
   return (
@@ -60,6 +99,7 @@ export default function SearchBar({
       <form
         onSubmit={handleSubmit}
         role="search"
+        aria-busy={isLoading}
         className="w-full"
       >
         <div
@@ -73,6 +113,7 @@ export default function SearchBar({
           "
         >
           {/* Search icon */}
+
           <div className="hidden shrink-0 pl-3 text-[#687674] sm:block">
             <svg
               width="23"
@@ -83,12 +124,18 @@ export default function SearchBar({
               strokeWidth="1.7"
               aria-hidden="true"
             >
-              <circle cx="10.5" cy="10.5" r="6.5" />
+              <circle
+                cx="10.5"
+                cy="10.5"
+                r="6.5"
+              />
+
               <path d="m16 16 5 5" />
             </svg>
           </div>
 
           {/* Search input */}
+
           <input
             type="search"
             value={query}
@@ -96,11 +143,13 @@ export default function SearchBar({
             disabled={isDisabled}
             aria-label="Search products"
             aria-invalid={Boolean(error)}
+            aria-describedby={
+              error ? errorId : undefined
+            }
             placeholder="Search any electronic product..."
             autoComplete="off"
             onChange={(event) => {
-              setQuery(event.target.value);
-              setError(null);
+              updateQuery(event.target.value);
             }}
             className="
               min-w-0 flex-1 bg-transparent
@@ -114,6 +163,7 @@ export default function SearchBar({
           />
 
           {/* Clear button */}
+
           {query && !isDisabled && (
             <button
               type="button"
@@ -141,10 +191,13 @@ export default function SearchBar({
           )}
 
           {/* Search action */}
+
           <button
             type="submit"
             disabled={
-              isDisabled || query.trim().length < 2
+              isDisabled ||
+              query.trim().length < 2 ||
+              query.trim().length > 500
             }
             className="
               flex shrink-0 items-center justify-center
@@ -194,6 +247,7 @@ export default function SearchBar({
 
         {error && (
           <p
+            id={errorId}
             role="alert"
             className="mt-2 text-xs font-medium text-red-700"
           >
@@ -203,6 +257,7 @@ export default function SearchBar({
       </form>
 
       {/* Suggested searches */}
+
       <div className="flex flex-wrap items-center gap-2">
         <span className="mr-1 text-xs font-medium text-[#687674]">
           Try searching:
@@ -213,7 +268,9 @@ export default function SearchBar({
             key={suggestion}
             type="button"
             disabled={isDisabled}
-            onClick={() => selectSuggestion(suggestion)}
+            onClick={() =>
+              selectSuggestion(suggestion)
+            }
             className="
               rounded-full border border-[#DFE3DD]
               bg-white px-3 py-1.5

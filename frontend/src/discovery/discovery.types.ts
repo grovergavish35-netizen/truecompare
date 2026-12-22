@@ -1,3 +1,4 @@
+
 export type Retailer =
   | "AMAZON"
   | "FLIPKART"
@@ -129,6 +130,18 @@ export interface ProductCandidate {
 
   productUrl: string | null;
   imageUrl: string | null;
+
+  // Additional product images
+  imageUrls?: string[];
+
+  // Unverified provider-reported description
+  description?: string | null;
+
+  // Additional listing information
+  additionalInformation?: string[];
+
+  // Provider-reported multiple sources indicator
+  hasMultipleSources?: boolean | null;
 
   rating: number | null;
   reviewCount: number | null;

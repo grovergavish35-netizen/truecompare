@@ -1,4 +1,4 @@
-import {
+﻿import {
   useEffect,
   useRef,
   useState,
@@ -236,7 +236,13 @@ async function requestAIAnswer(
           question,
           firstPhoneId,
           secondPhoneId,
-          priority,
+          priority: ({
+            EVERYDAY: "Everyday",
+            GAMING: "Gaming",
+            CAMERA: "Camera",
+            BATTERY: "Battery",
+            VALUE: "Value",
+          } as const)[priority],
         }),
 
         cache: "no-store",
@@ -877,7 +883,7 @@ function AIConversation({
                   <span>{suggestion}</span>
 
                   <span aria-hidden="true">
-                    ↗
+                    â†—
                   </span>
                 </button>
               )
@@ -1197,7 +1203,7 @@ function AnswerContent({
                       text-[#687674]
                     "
                   >
-                    “{citation.exactQuote}”
+                    â€œ{citation.exactQuote}â€
                   </p>
 
                   <p

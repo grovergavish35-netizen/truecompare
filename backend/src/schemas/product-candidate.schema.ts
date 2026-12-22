@@ -1,3 +1,4 @@
+
 import { z } from 'zod'
 
 import {
@@ -10,8 +11,8 @@ const nullablePositiveNumber = z.number()
   .positive()
   .nullable()
 
-const nullableHttpsUrl = z.url()
-  .refine(value => {
+const httpsUrl = z.url().refine(value => {
+  try {
     const url = new URL(value)
 
     return (
@@ -19,8 +20,12 @@ const nullableHttpsUrl = z.url()
       !url.username &&
       !url.password
     )
-  }, 'Invalid HTTPS URL')
-  .nullable()
+  } catch {
+    return false
+  }
+}, 'Invalid HTTPS URL')
+
+const nullableHttpsUrl = httpsUrl.nullable()
 
 export const candidateRetailerSchema = z.object({
   retailer: retailerSchema,
@@ -176,6 +181,34 @@ export const productCandidateSchema = z.object({
   productUrl: nullableHttpsUrl,
 
   imageUrl: nullableHttpsUrl,
+
+  // Additional product images
+  imageUrls: z.array(httpsUrl)
+    .max(20)
+    .optional(),
+
+  // Provider-reported product description
+  description: z.string()
+    .trim()
+    .min(1)
+    .max(5000)
+    .nullable()
+    .optional(),
+
+  // Additional unverified listing information
+  additionalInformation: z.array(
+    z.string()
+      .trim()
+      .min(1)
+      .max(1000)
+  )
+    .max(50)
+    .optional(),
+
+  // Indicates whether provider reports multiple sources
+  hasMultipleSources: z.boolean()
+    .nullable()
+    .optional(),
 
   rating: z.number()
     .min(0)

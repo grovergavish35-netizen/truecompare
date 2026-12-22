@@ -1,3 +1,4 @@
+
 import { createHash } from 'node:crypto'
 
 import type {
@@ -29,6 +30,11 @@ import {
   type ListingMatchResult,
 } from './product-matcher.js'
 
+const MAX_IMAGES = 20
+const MAX_DESCRIPTION_LENGTH = 5000
+const MAX_INFORMATION_ITEMS = 50
+const MAX_INFORMATION_LENGTH = 1000
+
 export interface NormalizedListing {
   id: string
   provider: 'SERPAPI'
@@ -44,6 +50,11 @@ export interface NormalizedListing {
 
   productUrl: string | null
   imageUrl: string | null
+
+  imageUrls: string[]
+  description: string | null
+  additionalInformation: string[]
+  hasMultipleSources: boolean | null
 
   rating: number | null
   reviewCount: number | null
@@ -81,6 +92,89 @@ function validateHttpsUrl(
   } catch {
     return null
   }
+}
+
+function normalizeText(
+  value: string | undefined,
+  maxLength: number
+): string | null {
+
+  if (typeof value !== 'string') {
+    return null
+  }
+
+  const normalized = value
+    .normalize('NFKC')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  if (!normalized) {
+    return null
+  }
+
+  return normalized.slice(0, maxLength)
+}
+
+function extractImageUrls(
+  item: SerpApiShoppingItem
+): string[] {
+
+  const rawImages = [
+    item.thumbnail,
+    ...(item.thumbnails ?? []),
+  ]
+
+  const uniqueImages = new Set<string>()
+
+  for (const rawImage of rawImages) {
+
+    const validUrl = validateHttpsUrl(rawImage)
+
+    if (!validUrl) {
+      continue
+    }
+
+    uniqueImages.add(validUrl)
+
+    if (uniqueImages.size >= MAX_IMAGES) {
+      break
+    }
+  }
+
+  return [...uniqueImages]
+}
+
+function extractAdditionalInformation(
+  item: SerpApiShoppingItem
+): string[] {
+
+  const uniqueInformation = new Map<string, string>()
+
+  for (const rawInformation of item.extensions ?? []) {
+
+    const information = normalizeText(
+      rawInformation,
+      MAX_INFORMATION_LENGTH
+    )
+
+    if (!information) {
+      continue
+    }
+
+    const key = information.toLowerCase()
+
+    if (!uniqueInformation.has(key)) {
+      uniqueInformation.set(key, information)
+    }
+
+    if (
+      uniqueInformation.size >= MAX_INFORMATION_ITEMS
+    ) {
+      break
+    }
+  }
+
+  return [...uniqueInformation.values()]
 }
 
 function generateListingId(
@@ -130,9 +224,22 @@ export function normalizeListing(
     item.product_link
   )
 
-  const imageUrl = validateHttpsUrl(
-    item.thumbnail
+  const imageUrls = extractImageUrls(item)
+
+  const imageUrl = imageUrls[0] ?? null
+
+  const description = normalizeText(
+    item.snippet,
+    MAX_DESCRIPTION_LENGTH
   )
+
+  const additionalInformation =
+    extractAdditionalInformation(item)
+
+  const hasMultipleSources =
+    typeof item.multiple_sources === 'boolean'
+      ? item.multiple_sources
+      : null
 
   const warnings: string[] = [
     ...pricing.warnings,
@@ -158,6 +265,15 @@ export function normalizeListing(
     )
   }
 
+  if (
+    description !== null ||
+    additionalInformation.length > 0
+  ) {
+    warnings.push(
+      'Additional product information is provider-reported and has not been independently verified.'
+    )
+  }
+
   warnings.push(
     'Product identity and retailer claims have not been independently verified.'
   )
@@ -180,6 +296,11 @@ export function normalizeListing(
 
     productUrl,
     imageUrl,
+
+    imageUrls,
+    description,
+    additionalInformation,
+    hasMultipleSources,
 
     rating: item.rating ?? null,
 

@@ -1,3 +1,4 @@
+
 import type {
   DiscoveryRequest,
   DiscoveryApiSuccess,
@@ -33,7 +34,181 @@ export class DiscoveryApiException extends Error {
 function isRecord(
   value: unknown
 ): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+function isSafeHttpsUrl(
+  value: unknown
+): boolean {
+  if (typeof value !== "string") {
+    return false;
+  }
+
+  try {
+    const url = new URL(value);
+
+    return (
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isNullableHttpsUrl(
+  value: unknown
+): boolean {
+  return value === null || isSafeHttpsUrl(value);
+}
+
+function isBoundedText(
+  value: unknown,
+  maxLength: number
+): boolean {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    value.length <= maxLength
+  );
+}
+
+function isStringArray(
+  value: unknown
+): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item: unknown) => typeof item === "string"
+    )
+  );
+}
+
+function isNonNegativeNumber(
+  value: unknown
+): boolean {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0
+  );
+}
+
+function isNullableText(
+  value: unknown
+): boolean {
+  return value === null || typeof value === "string";
+}
+
+function hasValidAdditionalData(
+  candidate: Record<string, unknown>
+): boolean {
+  const {
+    imageUrls,
+    description,
+    additionalInformation,
+    hasMultipleSources,
+  } = candidate;
+
+  const validImages =
+    imageUrls === undefined ||
+    (
+      Array.isArray(imageUrls) &&
+      imageUrls.length <= 20 &&
+      imageUrls.every(isSafeHttpsUrl)
+    );
+
+  const validDescription =
+    description === undefined ||
+    description === null ||
+    isBoundedText(description, 5000);
+
+  const validInformation =
+    additionalInformation === undefined ||
+    (
+      Array.isArray(additionalInformation) &&
+      additionalInformation.length <= 50 &&
+      additionalInformation.every(
+        (item: unknown) =>
+          isBoundedText(item, 1000)
+      )
+    );
+
+  const validMultipleSources =
+    hasMultipleSources === undefined ||
+    hasMultipleSources === null ||
+    typeof hasMultipleSources === "boolean";
+
+  return (
+    validImages &&
+    validDescription &&
+    validInformation &&
+    validMultipleSources
+  );
+}
+
+function isValidCandidate(
+  candidate: unknown
+): boolean {
+  if (!isRecord(candidate)) {
+    return false;
+  }
+
+  return (
+    typeof candidate.id === "string" &&
+    candidate.id.trim().length > 0 &&
+    typeof candidate.title === "string" &&
+    candidate.title.trim().length > 0 &&
+
+    candidate.provider === "SERPAPI" &&
+
+    isNullableText(candidate.providerProductId) &&
+
+    candidate.verificationStatus === "UNVERIFIED" &&
+    candidate.eligibleForPriceComparison === false &&
+    candidate.isSample === false &&
+
+    isRecord(candidate.retailer) &&
+    isRecord(candidate.pricing) &&
+    isRecord(candidate.condition) &&
+    isRecord(candidate.identity) &&
+    isRecord(candidate.match) &&
+
+    isNullableHttpsUrl(candidate.productUrl) &&
+    isNullableHttpsUrl(candidate.imageUrl) &&
+
+    (
+      candidate.rating === null ||
+      (
+        typeof candidate.rating === "number" &&
+        Number.isFinite(candidate.rating) &&
+        candidate.rating >= 0 &&
+        candidate.rating <= 5
+      )
+    ) &&
+
+    (
+      candidate.reviewCount === null ||
+      (
+        typeof candidate.reviewCount === "number" &&
+        Number.isInteger(candidate.reviewCount) &&
+        candidate.reviewCount >= 0
+      )
+    ) &&
+
+    isNullableText(candidate.deliveryInformation) &&
+
+    typeof candidate.retrievedAt === "string" &&
+
+    isStringArray(candidate.warnings) &&
+
+    hasValidAdditionalData(candidate)
+  );
 }
 
 function isSuccessResponse(
@@ -52,35 +227,36 @@ function isSuccessResponse(
   return (
     typeof data.query === "string" &&
     typeof data.normalizedQuery === "string" &&
-    ["SUCCESS", "PARTIAL_SUCCESS", "NO_RESULTS", "UNAVAILABLE"]
-      .includes(String(data.status)) &&
+
+    [
+      "SUCCESS",
+      "PARTIAL_SUCCESS",
+      "NO_RESULTS",
+      "UNAVAILABLE",
+    ].includes(String(data.status)) &&
+
     Array.isArray(data.products) &&
     Array.isArray(data.candidates) &&
     Array.isArray(data.providers) &&
-    Array.isArray(data.warnings) &&
+
+    isStringArray(data.warnings) &&
+
     typeof data.totalResults === "number" &&
     typeof data.totalCandidates === "number" &&
+
     data.totalResults === data.products.length &&
     data.totalCandidates === data.candidates.length &&
+
     typeof data.searchedAt === "string" &&
-    typeof data.durationMs === "number" &&
+
+    isNonNegativeNumber(data.durationMs) &&
+
     ["HIT", "MISS", "COALESCED"]
       .includes(String(meta.cacheStatus)) &&
-    typeof meta.responseTimeMs === "number" &&
-    data.candidates.every(
-      (candidate: unknown) =>
-        isRecord(candidate) &&
-        typeof candidate.id === "string" &&
-        typeof candidate.title === "string" &&
-        candidate.verificationStatus === "UNVERIFIED" &&
-        candidate.eligibleForPriceComparison === false &&
-        candidate.isSample === false &&
-        isRecord(candidate.retailer) &&
-        isRecord(candidate.pricing) &&
-        isRecord(candidate.condition) &&
-        isRecord(candidate.identity) &&
-        isRecord(candidate.match)
-    )
+
+    isNonNegativeNumber(meta.responseTimeMs) &&
+
+    data.candidates.every(isValidCandidate)
   );
 }
 
@@ -175,6 +351,7 @@ export async function searchProducts(
     }
 
     return payload;
+
   } catch (error: unknown) {
     if (signal?.aborted) {
       throw new DiscoveryApiException(
